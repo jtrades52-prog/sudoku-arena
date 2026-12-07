@@ -903,8 +903,7 @@ function onHostData(conn, msg){
         setTimeout(() => conn.close(), 600); return;
       }
       const p = addPlayer(conn.peer, name, false, msg.avatar);
-      if(S.status !== 'lobby'){ p.spectator = true; p.lives = 0; addLog(`👁 ${p.name} entró como espectador`); }
-      else addLog(`👋 ${p.name} entró a la sala`);
+      addLog(S.status === 'playing' ? `👋 ${p.name} se unió a la partida` : `👋 ${p.name} entró a la sala`);
     }
     conns.set(conn.peer, conn); broadcast();
   } else if(msg.type === 'move'){
