@@ -831,6 +831,7 @@ function multiMsg(m, err){ const e = $('multi-msg'); e.textContent = m; e.classL
 // ---- anfitrión ----
 function newHostState(code){ return {code, status:'lobby', diff:'medio', players:{}, order:[], board:[], givens:[], owner:[], sol:[], startedAt:0, endedAt:0, endReason:'', log:[]}; }
 function addPlayer(id, name, host, avatar){
+  if(S.players[id]) return S.players[id];
   const used = new Set(Object.values(S.players).map(p => p.color));
   let nm = name, k = 2;
   while(Object.values(S.players).some(p => p.name === nm)) nm = name.slice(0, 13) + ' ' + (k++);
@@ -838,9 +839,10 @@ function addPlayer(id, name, host, avatar){
   S.players[id] = p; S.order.push(id); return p;
 }
 function rekey(oldId, newId){
+  if(oldId === newId) return;
   const p = S.players[oldId]; delete S.players[oldId];
   p.id = newId; S.players[newId] = p;
-  S.order = S.order.map(x => x === oldId ? newId : x);
+  S.order = [...new Set(S.order.filter(x => x !== newId).map(x => x === oldId ? newId : x))];
   S.owner = S.owner.map(x => x === oldId ? newId : x);
 }
 function addLog(t){ S.log.push(t); if(S.log.length > 8) S.log.shift(); }
@@ -894,6 +896,9 @@ function backToLobby(){ S.status = 'lobby'; S.log = []; broadcast(); }
 function onHostData(conn, msg){
   if(!msg || typeof msg !== 'object') return;
   if(msg.type === 'join'){
+    if(S.players[conn.peer]){                 // ya está en la sala: solo reenviar el estado
+      S.players[conn.peer].connected = true; conns.set(conn.peer, conn); broadcast(); return;
+    }
     const name = cleanName(msg.name);
     const back = Object.values(S.players).find(p => !p.connected && !p.host && p.name === name);
     if(back){ rekey(back.id, conn.peer); back.connected = true; if(AVATARS.includes(msg.avatar)) back.avatar = msg.avatar; addLog(`🔌 ${back.name} se reconectó`); }
@@ -978,7 +983,8 @@ function joinRoom(){
   const timer = setTimeout(() => { if(!gotState) fail('No se pudo conectar. Revisa el código.'); }, 15000);
   peer.on('open', () => {
     hostConn = peer.connect(PREFIX + code, {reliable:true});
-    hostConn.on('open', () => hostConn.send({type:'join', name, avatar:myAvatar()}));
+    let joinSent = false;
+    hostConn.on('open', () => { if(joinSent) return; joinSent = true; hostConn.send({type:'join', name, avatar:myAvatar()}); });
     hostConn.on('data', msg => {
       if(!msg || typeof msg !== 'object') return;
       if(msg.type === 'state'){
@@ -1018,7 +1024,7 @@ function onFeedback(f){
   if(f.taken){ toast('Alguien llenó esa casilla primero'); return; }
   hitFeedback(f.idx, f.ok, f.v); render();
 }
-function playersList(){ return view.order.map(id => view.players[id]).filter(Boolean); }
+function playersList(){ return [...new Set(view.order)].map(id => view.players[id]).filter(Boolean); }
 function multiCanPlay(){ const me = view && view.players[myId]; return !!(view && view.status === 'playing' && me && !me.spectator); }
 function multiInput(d){
   if(!multiCanPlay() || view.board[selected] || view.givens[selected]) return;
