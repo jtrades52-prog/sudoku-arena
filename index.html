@@ -99,10 +99,15 @@
   .gstatus.spec{color:var(--gold)}
   #board{display:grid;grid-template-columns:repeat(9,1fr);width:min(100%,500px);aspect-ratio:1;margin:0 auto;border:2px solid var(--thick);border-radius:8px;overflow:hidden;background:var(--panel);user-select:none}
   .cell{position:relative;display:flex;align-items:center;justify-content:center;border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-size:clamp(1rem,5.2vw,1.65rem);font-weight:600;cursor:pointer;transition:background .12s;color:#9fb6ff}
-  .cell.c2,.cell.c5{border-right:2px solid var(--thick)}
-  .cell.c8{border-right:none}
-  .cell.r2,.cell.r5{border-bottom:2px solid var(--thick)}
-  .cell.r8{border-bottom:none}
+  .cell.tr{border-right:2px solid var(--thick)}
+  .cell.lc{border-right:none}
+  .cell.tb{border-bottom:2px solid var(--thick)}
+  .cell.lr{border-bottom:none}
+  #board[data-n="6"] .cell{font-size:clamp(1.3rem,7.5vw,2.2rem)}
+  #board[data-n="4"] .cell{font-size:clamp(1.7rem,11vw,2.8rem)}
+  .notes.n4{grid-template-columns:repeat(2,1fr)}
+  #board[data-n="6"] .notes span{font-size:clamp(.55rem,2.6vw,.85rem)}
+  #board[data-n="4"] .notes span{font-size:clamp(.7rem,3.4vw,1rem)}
   .cell.given{color:#d4d7f2;font-weight:800}
   .cell.hl{background:#1d2346}
   .cell.same{background:#2b3570}
@@ -161,6 +166,7 @@
   <section id="scr-home" class="screen">
     <h1>Sudoku <span>Arena</span></h1>
     <p class="sub">Juega solo o compite con hasta 6 amigos</p>
+    <p class="note" style="text-align:center">versión 1.4</p>
     <p id="owner-badge" class="owner hidden">✨ Gratis: todo desbloqueado</p>
     <div class="menu">
       <button id="btn-continue" class="primary hidden"><span class="ico">▶️</span><span>Continuar partida<small id="continue-info"></small></span></button>
@@ -238,6 +244,8 @@
       <button id="btn-copy">🔗 Copiar código</button>
       <h3>Jugadores <span id="lb-count"></span></h3>
       <ul id="lb-players" class="plist"></ul>
+      <h3>Tamaño del tablero</h3>
+      <div id="lb-sizes" class="diffs"></div>
       <h3>Dificultad</h3>
       <div id="lb-diffs" class="diffs"></div>
       <button id="btn-start" class="primary">Empezar partida</button>
@@ -294,6 +302,7 @@ const CONFIG = {
     {id:'salas_100', price:'$200 MXN', rooms:100},
   ],
 };
+const SMALL_LEVELS = ['facil', 'medio', 'dificil'];   // niveles disponibles en 4x4 y 6x6
 const LEVELS = {
   facil:     {label:'Fácil',     empty:36, tier:'singles',  pts:10, stars:1},
   medio:     {label:'Medio',     empty:44, tier:'singles',  pts:15, stars:2},
@@ -322,24 +331,33 @@ function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add(
 /* =====================================================================
    MOTOR DE SUDOKU: generador + calificador por técnicas lógicas
    ===================================================================== */
-const ROW = i => (i/9)|0, COL = i => i%9, BOX = i => ((ROW(i)/3)|0)*3 + ((COL(i)/3)|0);
-const PEERS = [...Array(81)].map((_, i) => {
-  const s = [];
-  for(let j = 0; j < 81; j++) if(j !== i && (ROW(j)===ROW(i) || COL(j)===COL(i) || BOX(j)===BOX(i))) s.push(j);
-  return s;
-});
-const UNITS = [];
-for(let k = 0; k < 9; k++){
-  UNITS.push([...Array(9)].map((_, j) => k*9 + j));
-  UNITS.push([...Array(9)].map((_, j) => j*9 + k));
-  UNITS.push([...Array(9)].map((_, j) => ((k/3)|0)*27 + (k%3)*3 + ((j/3)|0)*9 + j%3));
+// Geometría variable: 4x4 (cajas 2x2), 6x6 (cajas 2x3) y 9x9 (cajas 3x3)
+const GEOMS = {4:[2,2], 6:[2,3], 9:[3,3]};
+let N = 0, BR = 3, BC = 3, CELLS = 81, PEERS = [], UNITS = [];
+const ROW = i => (i/N)|0, COL = i => i%N, BOX = i => ((ROW(i)/BR)|0)*(N/BC) + ((COL(i)/BC)|0);
+function setGeom(n){
+  n = GEOMS[n] ? n : 9;
+  if(n === N) return;
+  N = n; [BR, BC] = GEOMS[n]; CELLS = n*n;
+  PEERS = [...Array(CELLS)].map((_, i) => {
+    const s = [];
+    for(let j = 0; j < CELLS; j++) if(j !== i && (ROW(j)===ROW(i) || COL(j)===COL(i) || BOX(j)===BOX(i))) s.push(j);
+    return s;
+  });
+  UNITS = [];
+  for(let k = 0; k < n; k++){
+    UNITS.push([...Array(n)].map((_, j) => k*n + j));
+    UNITS.push([...Array(n)].map((_, j) => j*n + k));
+    UNITS.push([...Array(CELLS).keys()].filter(i => BOX(i) === k));
+  }
 }
+setGeom(9);
 function shuffle(a){ for(let i = a.length-1; i > 0; i--){ const j = (Math.random()*(i+1))|0; [a[i],a[j]] = [a[j],a[i]]; } return a; }
-function cand(g, i){ let m = 0x3FE; for(const p of PEERS[i]) if(g[p]) m &= ~(1 << g[p]); return m; }
+function cand(g, i){ let m = ((1 << (N+1)) - 1) & ~1; for(const p of PEERS[i]) if(g[p]) m &= ~(1 << g[p]); return m; }
 function bits(m){ let c = 0; while(m){ m &= m-1; c++; } return c; }
 function pickCell(g){
   let best = -1, bm = 0, bc = 10;
-  for(let i = 0; i < 81; i++) if(!g[i]){
+  for(let i = 0; i < CELLS; i++) if(!g[i]){
     const m = cand(g, i), c = bits(m);
     if(c < bc){ bc = c; best = i; bm = m; if(c <= 1) break; }
   }
@@ -349,7 +367,7 @@ function fillGrid(g){
   const [best, bm, bc] = pickCell(g);
   if(best < 0) return true;
   if(bc === 0) return false;
-  for(const n of shuffle([1,2,3,4,5,6,7,8,9])) if(bm & (1 << n)){ g[best] = n; if(fillGrid(g)) return true; }
+  for(const n of shuffle([...Array(N)].map((_, k) => k + 1))) if(bm & (1 << n)){ g[best] = n; if(fillGrid(g)) return true; }
   g[best] = 0; return false;
 }
 function countSol(g, limit){
@@ -357,7 +375,7 @@ function countSol(g, limit){
   if(best < 0) return 1;
   if(bc === 0) return 0;
   let total = 0;
-  for(let n = 1; n <= 9; n++) if(bm & (1 << n)){
+  for(let n = 1; n <= N; n++) if(bm & (1 << n)){
     g[best] = n; total += countSol(g, limit - total);
     if(total >= limit) break;
   }
@@ -365,19 +383,19 @@ function countSol(g, limit){
 }
 // Resuelve "como humano". Devuelve 0 = no lo resuelve, 1 = solo con singles, 2 = necesita técnicas avanzadas (pares, bloqueos)
 function logicGrade(puz, allowAdvanced){
-  const g = puz.slice(), c = new Array(81).fill(0);
-  for(let i = 0; i < 81; i++) if(!g[i]) c[i] = cand(g, i);
+  const g = puz.slice(), c = new Array(CELLS).fill(0);
+  for(let i = 0; i < CELLS; i++) if(!g[i]) c[i] = cand(g, i);
   let advanced = false;
   const place = (i, v) => { g[i] = v; c[i] = 0; for(const p of PEERS[i]) c[p] &= ~(1 << v); };
   for(;;){
     let progress = false;
-    for(let i = 0; i < 81; i++) if(!g[i]){
+    for(let i = 0; i < CELLS; i++) if(!g[i]){
       if(c[i] === 0) return 0;
       if(bits(c[i]) === 1){ place(i, 31 - Math.clz32(c[i])); progress = true; }
     }
     if(progress) continue;
     for(const u of UNITS){
-      for(let d = 1; d <= 9; d++){
+      for(let d = 1; d <= N; d++){
         let pos = -1, n = 0;
         for(const i of u){ if(g[i] === d){ n = -1; break; } if(c[i] & (1 << d)){ n++; pos = i; } }
         if(n === 1){ place(pos, d); progress = true; }
@@ -395,18 +413,18 @@ function logicGrade(puz, allowAdvanced){
         for(const i of u) if(i !== pairs[a] && i !== pairs[b] && !g[i] && (c[i] & m)){ c[i] &= ~m; elim = true; }
       }
     }
-    for(let b = 0; b < 9; b++){
+    for(let b = 0; b < N; b++){
       const box = UNITS[b*3 + 2];
-      for(let d = 1; d <= 9; d++){
+      for(let d = 1; d <= N; d++){
         const cells = box.filter(i => !g[i] && (c[i] & (1 << d)));
         if(cells.length < 2) continue;
         const rs = new Set(cells.map(ROW)), cs = new Set(cells.map(COL));
-        if(rs.size === 1){ const r = cells[0]/9|0; for(let k = 0; k < 9; k++){ const i = r*9+k; if(BOX(i) !== b && !g[i] && (c[i] & (1 << d))){ c[i] &= ~(1 << d); elim = true; } } }
-        if(cs.size === 1){ const cl = cells[0]%9; for(let k = 0; k < 9; k++){ const i = k*9+cl; if(BOX(i) !== b && !g[i] && (c[i] & (1 << d))){ c[i] &= ~(1 << d); elim = true; } } }
+        if(rs.size === 1){ const r = ROW(cells[0]); for(let k = 0; k < N; k++){ const i = r*N+k; if(BOX(i) !== b && !g[i] && (c[i] & (1 << d))){ c[i] &= ~(1 << d); elim = true; } } }
+        if(cs.size === 1){ const cl = COL(cells[0]); for(let k = 0; k < N; k++){ const i = k*N+cl; if(BOX(i) !== b && !g[i] && (c[i] & (1 << d))){ c[i] &= ~(1 << d); elim = true; } } }
       }
     }
-    for(let k = 0; k < 9; k++) for(const line of [UNITS[k*3], UNITS[k*3+1]]){
-      for(let d = 1; d <= 9; d++){
+    for(let k = 0; k < N; k++) for(const line of [UNITS[k*3], UNITS[k*3+1]]){
+      for(let d = 1; d <= N; d++){
         const cells = line.filter(i => !g[i] && (c[i] & (1 << d)));
         if(cells.length < 2) continue;
         const bx = new Set(cells.map(BOX));
@@ -421,19 +439,24 @@ function logicGrade(puz, allowAdvanced){
 }
 function carve(sol, target, keepSingles){
   const puz = sol.slice(); let removed = 0;
-  for(const i of shuffle([...Array(81).keys()])){
+  for(const i of shuffle([...Array(CELLS).keys()])){
     if(removed >= target) break;
     const v = puz[i]; puz[i] = 0;
     if(countSol(puz.slice(), 2) !== 1 || (keepSingles && logicGrade(puz, false) !== 1)) puz[i] = v; else removed++;
   }
   return {puz, removed};
 }
-function makePuzzle(levelKey){
+function makePuzzle(levelKey, size){
+  setGeom(size || 9);
   const L = LEVELS[levelKey];
+  if(N < 9){                                  // tableros chicos: proporción de casillas vacías, lógica simple
+    const sol = new Array(CELLS).fill(0); fillGrid(sol);
+    return {sol, puz: carve(sol, Math.round(L.empty * CELLS / 81), true).puz};
+  }
   const t0 = Date.now(), budget = L.tier === 'beyond' ? 3000 : 1500;
   let best = null, bestScore = -1;
   do{
-    const sol = new Array(81).fill(0); fillGrid(sol);
+    const sol = new Array(CELLS).fill(0); fillGrid(sol);
     const {puz, removed} = carve(sol, L.empty, L.tier === 'singles');
     if(L.tier === 'singles') return {sol, puz};
     const grade = logicGrade(puz, true);   // 0 = más difícil que nuestras técnicas
@@ -624,37 +647,51 @@ async function watchForFreeRoom(){
    ===================================================================== */
 let mode = null;              // 'solo' | 'multi'
 let selected = -1, notesMode = false;
-let notes = Array.from({length:81}, () => new Set());
+let notes = Array.from({length:CELLS}, () => new Set());
 const flash = {}, pop = {};
 let hurtUntil = 0;
-function resetBoardUI(){ notes = Array.from({length:81}, () => new Set()); selected = -1; notesMode = false; }
+function resetBoardUI(){ notes = Array.from({length:CELLS}, () => new Set()); selected = -1; notesMode = false; }
 function clearNotesFor(board){
-  for(let i = 0; i < 81; i++) if(board[i]){ notes[i].clear(); for(const p of PEERS[i]) notes[p].delete(board[i]); }
+  if(notes.length !== CELLS) resetBoardUI();
+  for(let i = 0; i < CELLS; i++) if(board[i]){ notes[i].clear(); for(const p of PEERS[i]) notes[p].delete(board[i]); }
 }
 
 const cells = [];
+let builtN = 0;
 function buildBoard(){
-  const b = $('board');
-  for(let i = 0; i < 81; i++){
+  if(builtN === N) return;
+  builtN = N;
+  const b = $('board'); b.replaceChildren(); cells.length = 0;
+  b.dataset.n = N; b.style.gridTemplateColumns = `repeat(${N},1fr)`;
+  for(let i = 0; i < CELLS; i++){
     const c = el('div');
     c.addEventListener('click', () => { selected = i; render(); });
     cells.push(c); b.append(c);
   }
-  for(let d = 1; d <= 9; d++){
+  const pad = $('pad'); pad.replaceChildren(); pad.style.gridTemplateColumns = `repeat(${N},1fr)`;
+  for(let d = 1; d <= N; d++){
     const btn = el('button'); btn.dataset.d = d;
     btn.append(el('span', '', d), el('small', '', ''));
     btn.addEventListener('click', () => inputDigit(d));
-    $('pad').append(btn);
+    pad.append(btn);
   }
+}
+function cellBase(i){
+  const r = ROW(i), c = COL(i);
+  let cls = 'cell';
+  if(c === N-1) cls += ' lc'; else if((c+1) % BC === 0) cls += ' tr';
+  if(r === N-1) cls += ' lr'; else if((r+1) % BR === 0) cls += ' tb';
+  return cls;
 }
 // st: {board, givens, colorOf(i) -> color|null, sol|null, canPlay}
 function renderBoard(st){
   const now = Date.now();
   const selV = selected >= 0 ? st.board[selected] : 0;
   const selNotes = selected >= 0 && !st.board[selected] ? notes[selected] : null;
-  for(let i = 0; i < 81; i++){
+  buildBoard();
+  for(let i = 0; i < CELLS; i++){
     const c = cells[i], v = st.board[i];
-    let cls = `cell c${COL(i)} r${ROW(i)}`;
+    let cls = cellBase(i);
     if(st.givens[i]) cls += ' given';
     if(selected >= 0 && i !== selected && (ROW(i) === ROW(selected) || COL(i) === COL(selected) || BOX(i) === BOX(selected))) cls += ' hl';
     const same = selV && v === selV && i !== selected;
@@ -671,8 +708,8 @@ function renderBoard(st){
     } else if(fl){ c.textContent = fl.v; cls += ' wrong'; }
     else if(st.sol){ c.textContent = st.sol[i]; cls += ' reveal'; }
     else if(notes[i].size){
-      const g = el('div', 'notes');
-      for(let d = 1; d <= 9; d++) g.append(el('span', notes[i].has(d) && noteConflict(st.board, i, d) ? 'bad' : '', notes[i].has(d) ? d : ''));
+      const g = el('div', 'notes' + (N === 4 ? ' n4' : ''));
+      for(let d = 1; d <= N; d++) g.append(el('span', notes[i].has(d) && noteConflict(st.board, i, d) ? 'bad' : '', notes[i].has(d) ? d : ''));
       c.replaceChildren(g);
     } else c.textContent = '';
     c.className = cls;
@@ -680,7 +717,7 @@ function renderBoard(st){
   const counts = new Array(10).fill(0);
   for(const v of st.board) if(v) counts[v]++;
   for(const btn of $('pad').children){
-    const d = +btn.dataset.d, left = 9 - counts[d];
+    const d = +btn.dataset.d, left = N - counts[d];
     btn.disabled = !st.canPlay || left === 0;
     btn.classList.toggle('done', left === 0);
     btn.lastChild.textContent = left > 0 ? left : '';
@@ -720,7 +757,7 @@ function saveSolo(){ if(G) saveJSON('sa-solo', G); }
 function startSolo(level){
   busy(level === 'doctorado' ? 'Generando un sudoku de doctorado… 🎓' : 'Generando sudoku…');
   setTimeout(() => {
-    const {sol, puz} = makePuzzle(level);
+    const {sol, puz} = makePuzzle(level, 9);
     G = {level, sol, puz, board:puz.slice(), mistakes:0, maxMistakes:3, elapsed:0, status:'playing', hints:0, revived:false, counted:false};
     lastTick = Date.now();
     const stats = loadJSON('sa-stats', {}); stats[level] = stats[level] || {played:0, won:0, best:0}; stats[level].played++; saveJSON('sa-stats', stats);
@@ -728,7 +765,7 @@ function startSolo(level){
   }, 40);
 }
 function openSolo(){
-  mode = 'solo'; resetBoardUI(); clearNotesFor(G.board);
+  setGeom(9); mode = 'solo'; resetBoardUI(); clearNotesFor(G.board);
   lastTick = Date.now();
   go('game'); saveSolo(); render();
 }
@@ -749,7 +786,7 @@ function soloInput(d){
 async function soloHint(){
   if(!soloPlaying()) return;
   let idx = selected >= 0 && !G.board[selected] ? selected : -1;
-  if(idx < 0){ const empt = [...Array(81).keys()].filter(i => !G.board[i]); idx = empt[(Math.random()*empt.length)|0]; }
+  if(idx < 0){ const empt = [...Array(CELLS).keys()].filter(i => !G.board[i]); idx = empt[(Math.random()*empt.length)|0]; }
   if(!hasNoAds()){
     const go_ = await modal('💡 Pista', 'Mira un anuncio corto y te revelamos una casilla.', [{label:'Cancelar', value:false}, {label:'Ver anuncio', value:true, cls:'gold'}]);
     if(!go_ || !(await Ads.rewarded())) return;
@@ -824,12 +861,17 @@ const conns = new Map();
 let S = null, view = null, clockOffset = 0, fatal = null, lastStartedAt = null, resultsShownFor = null, lastStatus = null;
 
 function myAvatar(){ const a = load('sa-avatar'); return AVATARS.includes(a) ? a : AVATARS[0]; }
+function myToken(){
+  let t = load('sa-token');
+  if(!t){ t = Math.random().toString(36).slice(2) + Date.now().toString(36); store('sa-token', t); }
+  return t;
+}
 function cleanName(n){ n = String(n || '').replace(/\s+/g, ' ').trim().slice(0, 16); return n || 'Jugador'; }
 function randCode(){ let s = ''; for(let i = 0; i < 5; i++) s += ALPH[(Math.random()*ALPH.length)|0]; return s; }
 function multiMsg(m, err){ const e = $('multi-msg'); e.textContent = m; e.classList.toggle('err', !!err); }
 
 // ---- anfitrión ----
-function newHostState(code){ return {code, status:'lobby', diff:'medio', players:{}, order:[], board:[], givens:[], owner:[], sol:[], startedAt:0, endedAt:0, endReason:'', log:[]}; }
+function newHostState(code){ return {code, status:'lobby', diff:'medio', size:9, players:{}, order:[], board:[], givens:[], owner:[], sol:[], startedAt:0, endedAt:0, endReason:'', log:[]}; }
 function addPlayer(id, name, host, avatar){
   if(S.players[id]) return S.players[id];
   const used = new Set(Object.values(S.players).map(p => p.color));
@@ -847,7 +889,9 @@ function rekey(oldId, newId){
 }
 function addLog(t){ S.log.push(t); if(S.log.length > 8) S.log.shift(); }
 function publicState(){
-  return {code:S.code, status:S.status, diff:S.diff, players:S.players, order:S.order, board:S.board, givens:S.givens, owner:S.owner,
+  const players = {};
+  for(const [id, p] of Object.entries(S.players)){ const {token, ...pub} = p; players[id] = pub; }
+  return {code:S.code, status:S.status, diff:S.diff, size:S.size, players, order:S.order, board:S.board, givens:S.givens, owner:S.owner,
           startedAt:S.startedAt, endedAt:S.endedAt, endReason:S.endReason, log:S.log, sol:S.status === 'finished' ? S.sol : null, now:Date.now()};
 }
 function broadcast(){
@@ -862,7 +906,7 @@ function sendFeedback(pid, f){
 function handleMove(pid, idx, v){
   if(S.status !== 'playing') return;
   const p = S.players[pid];
-  if(!p || p.spectator || !(idx >= 0 && idx < 81) || !(v >= 1 && v <= 9) || S.givens[idx]) return;
+  if(!p || p.spectator || !(idx >= 0 && idx < S.size*S.size) || !(v >= 1 && v <= S.size) || S.givens[idx]) return;
   if(S.board[idx]){ sendFeedback(pid, {idx, ok:false, taken:true}); return; }
   if(S.sol[idx] === v){
     S.board[idx] = v; S.owner[idx] = pid; p.score += LEVELS[S.diff].pts; p.cells++;
@@ -887,9 +931,9 @@ function checkEnd(){
 function startMultiGame(){
   for(const id of [...S.order]) if(!S.players[id].connected){ delete S.players[id]; S.order = S.order.filter(x => x !== id); }
   for(const p of Object.values(S.players)) Object.assign(p, {lives:LIVES, score:0, cells:0, errors:0, spectator:false});
-  const {sol, puz} = makePuzzle(S.diff);
-  Object.assign(S, {sol, board:puz.slice(), givens:puz.map(x => x > 0), owner:new Array(81).fill(null), status:'playing', startedAt:Date.now(), endedAt:0, endReason:'', log:[]});
-  addLog(`▶️ Empezó la partida (${LEVELS[S.diff].label})`);
+  const {sol, puz} = makePuzzle(S.diff, S.size);
+  Object.assign(S, {sol, board:puz.slice(), givens:puz.map(x => x > 0), owner:new Array(S.size*S.size).fill(null), status:'playing', startedAt:Date.now(), endedAt:0, endReason:'', log:[]});
+  addLog(`▶️ Empezó la partida (${S.size}×${S.size}, ${LEVELS[S.diff].label})`);
   broadcast();
 }
 function backToLobby(){ S.status = 'lobby'; S.log = []; broadcast(); }
@@ -900,14 +944,20 @@ function onHostData(conn, msg){
       S.players[conn.peer].connected = true; conns.set(conn.peer, conn); broadcast(); return;
     }
     const name = cleanName(msg.name);
-    const back = Object.values(S.players).find(p => !p.connected && !p.host && p.name === name);
-    if(back){ rekey(back.id, conn.peer); back.connected = true; if(AVATARS.includes(msg.avatar)) back.avatar = msg.avatar; addLog(`🔌 ${back.name} se reconectó`); }
+    const token = typeof msg.token === 'string' ? msg.token.slice(0, 40) : '';
+    const back = (token && Object.values(S.players).find(p => !p.host && p.token === token))
+              || Object.values(S.players).find(p => !p.connected && !p.host && p.name === name);
+    if(back){
+      const old = conns.get(back.id);
+      if(old && old !== conn){ conns.delete(back.id); try{ old.close(); }catch(e){} }
+      rekey(back.id, conn.peer); back.connected = true; if(token) back.token = token; if(AVATARS.includes(msg.avatar)) back.avatar = msg.avatar; addLog(`🔌 ${back.name} se reconectó`); }
     else {
       if(Object.keys(S.players).length >= MAX_PLAYERS){
         try{ conn.send({type:'reject', reason:'La sala está llena (máximo 6 jugadores).'}); }catch(e){}
         setTimeout(() => conn.close(), 600); return;
       }
       const p = addPlayer(conn.peer, name, false, msg.avatar);
+      p.token = token;
       addLog(S.status === 'playing' ? `👋 ${p.name} se unió a la partida` : `👋 ${p.name} entró a la sala`);
     }
     conns.set(conn.peer, conn); broadcast();
@@ -970,40 +1020,70 @@ function createRoom(){
   });
 }
 // ---- invitado ----
-function joinRoom(){
+let joinInfo = null, rejoinTries = 0, leaving = false;
+function joinRoom(auto){
   if(typeof Peer === 'undefined'){ multiMsg('No se pudo cargar la conexión. Revisa tu internet.', true); return; }
-  const name = cleanName($('in-name').value);
-  const code = $('in-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if(code.length !== 5){ multiMsg('El código tiene 5 caracteres.', true); return; }
-  store('sa-name', name);
-  busy('Conectando…');
-  let rejected = false, gotState = false;
-  peer = new Peer({debug:0});
-  const fail = m => { unbusy(); multiMsg(m, true); try{ peer.destroy(); }catch(e){} peer = null; };
+  if(!auto){
+    const name = cleanName($('in-name').value);
+    const code = $('in-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if(code.length !== 5){ multiMsg('El código tiene 5 caracteres.', true); return; }
+    store('sa-name', name);
+    joinInfo = {name, code}; rejoinTries = 0; leaving = false;
+    busy('Conectando…');
+  }
+  const {name, code} = joinInfo;
+  let rejected = false, gotState = false, done = false;
+  const myPeer = new Peer({debug:0});
+  peer = myPeer;
+  const fail = m => {
+    if(done) return; done = true;
+    try{ myPeer.destroy(); }catch(e){}
+    if(auto){ tryRejoin(); return; }
+    unbusy(); multiMsg(m, true); if(peer === myPeer) peer = null;
+  };
   const timer = setTimeout(() => { if(!gotState) fail('No se pudo conectar. Revisa el código.'); }, 15000);
-  peer.on('open', () => {
-    hostConn = peer.connect(PREFIX + code, {reliable:true});
+  myPeer.on('open', () => {
+    const c = myPeer.connect(PREFIX + code, {reliable:true});
+    hostConn = c;
     let joinSent = false;
-    hostConn.on('open', () => { if(joinSent) return; joinSent = true; hostConn.send({type:'join', name, avatar:myAvatar()}); });
-    hostConn.on('data', msg => {
-      if(!msg || typeof msg !== 'object') return;
+    c.on('open', () => { if(joinSent) return; joinSent = true; c.send({type:'join', name, avatar:myAvatar(), token:myToken()}); });
+    c.on('data', msg => {
+      if(!msg || typeof msg !== 'object' || hostConn !== c) return;
       if(msg.type === 'state'){
-        if(!gotState){ gotState = true; clearTimeout(timer); unbusy(); mode = 'multi'; isHost = false; resetBoardUI(); }
+        if(!gotState){
+          gotState = true; clearTimeout(timer);
+          if(auto) toast('✅ Reconectado'); else { unbusy(); mode = 'multi'; isHost = false; resetBoardUI(); }
+          rejoinTries = 0;
+        }
         applyState(msg.s, msg.you);
       }
       else if(msg.type === 'feedback') onFeedback(msg.f);
       else if(msg.type === 'reject'){ rejected = true; clearTimeout(timer); fail(msg.reason); }
     });
-    hostConn.on('close', () => { if(!rejected && gotState) showFatal('Se perdió la conexión con el anfitrión. Si salió, la sala terminó.'); });
+    c.on('close', () => {
+      if(rejected || leaving || hostConn !== c || done) return;
+      if(gotState){ done = true; try{ myPeer.destroy(); }catch(e){} tryRejoin(); }
+    });
   });
-  peer.on('disconnected', () => { try{ peer.reconnect(); }catch(e){} });
-  peer.on('error', e => { if(gotState) return; clearTimeout(timer); fail(e.type === 'peer-unavailable' ? 'No existe una sala con ese código.' : 'Error de conexión. Intenta de nuevo.'); });
+  myPeer.on('disconnected', () => { try{ myPeer.reconnect(); }catch(e){} });
+  myPeer.on('error', e => {
+    if(gotState) return; clearTimeout(timer);
+    fail(e.type === 'peer-unavailable' ? 'No existe una sala con ese código.' : 'Error de conexión. Intenta de nuevo.');
+  });
+}
+function tryRejoin(){
+  if(leaving || !joinInfo) return;
+  if(rejoinTries >= 6){ showFatal('Se perdió la conexión con el anfitrión. Si salió, la sala terminó.'); return; }
+  rejoinTries++;
+  toast(`📶 Conexión inestable, reconectando… (${rejoinTries}/6)`);
+  setTimeout(() => { if(!leaving) joinRoom(true); }, 1000 + 1500 * rejoinTries);
 }
 async function leaveMulti(ask){
   if(ask){
     const msg = isHost ? 'Si sales, la sala se cierra para todos.' : '¿Seguro que quieres salir de la sala?';
     if(!(await modal('Salir de la sala', msg, [{label:'Quedarme', value:false}, {label:'Salir', value:true, cls:'primary'}]))) return;
   }
+  leaving = true; joinInfo = null;
   try{ peer && peer.destroy(); }catch(e){}
   peer = null; hostConn = null; conns.clear(); S = null; view = null; isHost = false; myId = null; fatal = null;
   lastStartedAt = null; resultsShownFor = null; lastStatus = null; mode = null;
@@ -1013,8 +1093,9 @@ async function leaveMulti(ask){
 // ---- compartido ----
 function applyState(st, you){
   myId = you; view = st; clockOffset = st.now - Date.now();
+  setGeom(st.size || 9);
   if(st.startedAt !== lastStartedAt){ lastStartedAt = st.startedAt; resetBoardUI(); }
-  if(st.board && st.board.length === 81) clearNotesFor(st.board);
+  if(st.board && st.board.length === CELLS) clearNotesFor(st.board);
   if(lastStatus === 'finished' && st.status === 'lobby') maybeInterstitial();   // pausa natural: de resultados a sala
   if(lastStatus === 'playing' && st.status === 'finished') countFinishedGame();
   lastStatus = st.status;
@@ -1050,7 +1131,16 @@ function renderLobby(){
     if(p.host) li.append(el('span', 'tag', 'anfitrión'));
     return li;
   }));
-  $('lb-diffs').replaceChildren(...Object.entries(LEVELS).map(([k, L]) => {
+  const size = view.size || 9;
+  $('lb-sizes').replaceChildren(...[[4,'4 × 4','rápido'],[6,'6 × 6','medio'],[9,'9 × 9','clásico']].map(([n, lab, sub]) => {
+    const b = el('button', size === n ? 'sel' : '');
+    b.append(el('span', '', lab), el('small', '', sub));
+    b.disabled = !isHost && size !== n;
+    b.onclick = () => { if(isHost){ S.size = n; if(n < 9 && !SMALL_LEVELS.includes(S.diff)) S.diff = 'medio'; broadcast(); } };
+    return b;
+  }));
+  const levelList = Object.entries(LEVELS).filter(([k]) => size === 9 || SMALL_LEVELS.includes(k));
+  $('lb-diffs').replaceChildren(...levelList.map(([k, L]) => {
     const b = el('button', view.diff === k ? 'sel' : '');
     b.append(el('span', '', L.label), el('small', '', `${L.pts} pts`));
     b.disabled = !isHost && view.diff !== k;
@@ -1062,7 +1152,7 @@ function renderLobby(){
 }
 function renderMultiGame(){
   const now = Date.now(), me = view.players[myId], L = LEVELS[view.diff];
-  $('g-diff').textContent = `${L.label} · ${L.pts} pts/casilla`;
+  $('g-diff').textContent = `${N}×${N} · ${L.label} · ${L.pts} pts/casilla`;
   $('g-solobar').classList.add('hidden'); $('g-players').classList.remove('hidden'); $('g-log').classList.remove('hidden');
   $('btn-hint').classList.add('hidden');
   $('g-players').replaceChildren(...playersList().map(p => {
@@ -1089,7 +1179,7 @@ function renderResults(){
   const top = ps[0];
   const winners = top ? ps.filter(p => p.score === top.score && p.cells === top.cells && p.errors === top.errors) : [];
   card.append(el('h2', '', '¡Fin de la partida!'));
-  card.append(el('p', 'msg', (view.endReason === 'full' ? 'Se completó el tablero' : 'No quedaron jugadores con vidas') + ' · ' + fmtTime(view.endedAt - view.startedAt) + ' · ' + LEVELS[view.diff].label));
+  card.append(el('p', 'msg', (view.endReason === 'full' ? 'Se completó el tablero' : 'No quedaron jugadores con vidas') + ' · ' + fmtTime(view.endedAt - view.startedAt) + ' · ' + N + '×' + N + ' ' + LEVELS[view.diff].label));
   if(top && top.score > 0) card.append(el('h3', '', winners.length > 1 ? `🤝 Empate: ${winners.map(w => w.avatar + ' ' + w.name).join(', ')}` : `🏆 Ganó ${top.avatar} ${top.name} con ${top.score} pts`));
   const tbl = el('table'), thead = el('tr');
   for(const [h, n] of [['#',0],['Jugador',0],['Casillas',1],['Errores',1],['Puntos',1]]) thead.append(el('th', n ? 'num' : '', h));
@@ -1145,8 +1235,8 @@ $('btn-multi').onclick = () => go('multi');
 $('btn-store').onclick = () => go('store');
 $('btn-continue').onclick = continueSolo;
 $('btn-create').onclick = requestCreateRoom;
-$('btn-join').onclick = joinRoom;
-$('in-code').addEventListener('keydown', e => { if(e.key === 'Enter') joinRoom(); });
+$('btn-join').onclick = () => joinRoom(false);
+$('in-code').addEventListener('keydown', e => { if(e.key === 'Enter') joinRoom(false); });
 $('btn-watch').onclick = async () => { await watchForFreeRoom(); renderStore(); };
 $('btn-reset-plan').onclick = () => { const w = getWallet(); w.plan = null; w.rooms = 0; setWallet(w); renderStore(); };
 $('btn-start').onclick = () => {
@@ -1167,9 +1257,9 @@ $('btn-clear').onclick = () => { if(selected >= 0){ notes[selected].clear(); ren
 $('btn-hint').onclick = soloHint;
 document.addEventListener('keydown', e => {
   if(currentScreen !== 'game' || e.target.tagName === 'INPUT' || !$('modal').classList.contains('hidden')) return;
-  if(e.key >= '1' && e.key <= '9'){ inputDigit(+e.key); return; }
-  const mv = {ArrowUp:-9, ArrowDown:9, ArrowLeft:-1, ArrowRight:1}[e.key];
-  if(mv){ e.preventDefault(); selected = selected < 0 ? 40 : Math.min(80, Math.max(0, selected + mv)); render(); }
+  if(e.key >= '1' && e.key <= String(N)){ inputDigit(+e.key); return; }
+  const mv = {ArrowUp:-N, ArrowDown:N, ArrowLeft:-1, ArrowRight:1}[e.key];
+  if(mv){ e.preventDefault(); selected = selected < 0 ? (CELLS/2)|0 : Math.min(CELLS-1, Math.max(0, selected + mv)); render(); }
   else if(e.key === 'n' || e.key === 'N'){ notesMode = !notesMode; render(); }
   else if((e.key === 'Backspace' || e.key === 'Delete') && selected >= 0){ notes[selected].clear(); render(); }
 });
